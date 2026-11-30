@@ -157,6 +157,27 @@ for player in squad:
     idx = p_rows["date"].idxmax()
     last_seen[player] = p_rows.loc[idx, "gamekey"]
 
+# The score each player made in THAT appearance — their own most recent game,
+# not the season's most recent game. Rule 4 orders the waiting pool by who
+# last played, and when two players last played the SAME night, the higher
+# score that night goes first. Reading the scores from the latest game in the
+# season left every pooled player without a number, so the tie-break never
+# fired. This dictionary gives each player the score from his own last match.
+last_seen_score = {}
+for player in squad:
+    p_rows = df[df["player"] == player]
+    if p_rows.empty:
+        continue
+    idx = p_rows["date"].idxmax()
+    key = p_rows.loc[idx, "gamekey"]
+    same = p_rows[p_rows["gamekey"] == key]
+    if not same.empty:
+        last_seen_score[player] = same["score"].max()
+
+# games already played this season, in order, so a wait can be ranked by the
+# game number rather than by a date string
+_cur_games = sorted(_cur["game"].dropna().unique())
+
 # the previous game: scores, and who played in it
 _cur_games = sorted(_cur["game"].dropna().unique())
 if _cur_games:
@@ -234,11 +255,16 @@ def joint_positions(values, take, best_first=True):
 
 
 def wait_key(p):
-    """Longest wait first. Two players who last appeared in the SAME game are
-    separated by the score they made that night — not by any season average,
-    which belongs only to the rule for players who have not played yet."""
+    """Longest wait first: the earlier the last appearance, the longer the
+    wait. Two players who last appeared in the SAME game are then separated by
+    the score each made that night — never by a season average, which belongs
+    only to the rule for players who have not played yet.
+
+    The score comes from the player's OWN last appearance (last_seen_score),
+    so it exists for everyone in the waiting pool, not just for the men who
+    played the latest game."""
     seen = last_seen.get(p, "")
-    score = last_scores.get(p)
+    score = last_seen_score.get(p)
     return (
         seen,                                     # earlier = waited longer
         -(score if pd.notna(score) else -1),      # then the score that night
@@ -322,7 +348,7 @@ else:
     rest.sort(key=lambda p: (p in bottom, ) + wait_key(p))
     for p in rest[:8 - len(picks)]:
         seen = last_seen.get(p)
-        s_last = last_scores.get(p)
+        s_last = last_seen_score.get(p)
         bits = [f"last played {seen}" if seen else "no previous games"]
         if p in bottom:
             bits.append("bottom 4 last game — pushed back")
@@ -495,7 +521,7 @@ for i, name in enumerate(chosen):
     career = _career.get(name)
     prev = _prev.get(name)
     seen = last_seen.get(name, "never")
-    s_last = last_scores.get(name)
+    s_last = last_seen_score.get(name)
     rows.append({
         "Position": i + 1,
         "Player": name,
